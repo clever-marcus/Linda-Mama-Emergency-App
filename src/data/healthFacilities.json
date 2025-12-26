@@ -1,0 +1,24 @@
+[
+  {
+    "name": "Busia County Referral Hospital",
+    "lat": 0.4627,
+    "lng": 34.1034,
+    "type": "Level 5 Hospital",
+    "county": "Busia"
+  },
+  {
+    "name": "Alupe Sub-County Hospital",
+    "lat": 0.49723,
+    "lng": 34.13385,
+    "type": "Level 4 Hospital",
+    "county": "Busia"
+  },
+  {
+    "name": "Port Victoria Sub-County Hospital",
+    "lat": 0.0986,
+    "lng": 33.9735,
+    "type": "Level 4 Hospital",
+    "county": "Busia"
+  }
+  
+]
