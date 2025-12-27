@@ -1,39 +1,54 @@
 {
   "expo": {
-    "name": "NuruLife",
+    "name": "Linda Mama",
     "slug": "NuruLife",
     "version": "1.0.0",
     "orientation": "portrait",
-    "icon": "./assets/icon.png",
-    "userInterfaceStyle": "light",
+    "icon": "./assets/apple-touch-icon.png",
+    "userInterfaceStyle": "automatic",
     "newArchEnabled": true,
     "splash": {
-      "image": "./assets/splash-icon.png",
+      "image": "./assets/apple-touch-icon.png",
       "resizeMode": "contain",
-      "backgroundColor": "#ffffff"
+      "backgroundColor": "#FFFFFF"
     },
     "platforms": [
       "android",
       "ios"
     ],
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": true,
+      "bundleIdentifier": "com.clevermarcus.NuruLife",
+      "splash": {
+        "image": "./assets/apple-touch-icon.png",
+        "resizeMode": "contain",
+        "backgroundColor": "#FFFFFF"
+      }
     },
     "android": {
       "adaptiveIcon": {
-        "foregroundImage": "./assets/adaptive-icon.png",
+        "foregroundImage": "./assets/apple-touch-icon.png",
         "backgroundColor": "#ffffff"
       },
+      "versionCode": 1,
       "edgeToEdgeEnabled": true,
-      "package": "com.clevermarcus.NuruLife"
+      "package": "com.clevermarcus.NuruLife",
+      "config": {
+        "googleMaps": {
+          "apiKey": "AIzaSyDrlWugvxuhZ1uykPZ7lq4XEXM4A8pM2nM"
+        }
+      }
     },
     "web": {
-      "favicon": "./assets/favicon.png"
+      "favicon": "./assets/apple-touch-icon.png"
     },
     "extra": {
       "eas": {
         "projectId": "4e292a4f-8dcc-4182-8e0d-e55a1f5f62ff"
       }
-    }
+    },
+    "plugins": [
+      "expo-font"
+    ]
   }
 }

@@ -1,5 +1,4 @@
 // src/screens/EmergencyScreen.js
-
 import React, { useState, useEffect, useRef } from 'react';
 import {
   View,
@@ -10,17 +9,15 @@ import {
   ActivityIndicator,
   Linking,
   ScrollView,
+  SafeAreaView,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
 import MapView, { Marker, Callout } from 'react-native-maps';
 import * as Location from 'expo-location';
 import * as SMS from 'expo-sms';
 import * as SecureStore from 'expo-secure-store';
 import { COLORS } from '../constants/colors';
-import healthFacilities from "../data/healthFacilities.json"
+import healthFacilities from "../data/healthFacilities.json";
 import { MaterialIcons } from '@expo/vector-icons';
-
-//const GOOGLE_PLACES_API_KEY = 'AIzaSyDrlWugvxuhZ1uykPZ7lq4XEXM4A8pM2nM';
 
 const EmergencyScreen = ({ navigation }) => {
   const [location, setLocation] = useState(null);
@@ -34,7 +31,7 @@ const EmergencyScreen = ({ navigation }) => {
     const R = 6371; // Earth's radius in km
     const dLat = (lat2 - lat1) * Math.PI / 180;
     const dLon = (lon2 - lon1) * Math.PI / 180;
-    const a = 
+    const a =
       Math.sin(dLat/2) * Math.sin(dLat/2) +
       Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) *
       Math.sin(dLon/2) * Math.sin(dLon/2);
@@ -42,60 +39,84 @@ const EmergencyScreen = ({ navigation }) => {
     return (R * c).toFixed(1);
   };
 
-  useEffect(() => {
+ useEffect(() => {
   (async () => {
-    let { status } = await Location.requestForegroundPermissionsAsync();
-    if (status !== 'granted') {
-      setErrorMsg('Location permission denied. Please enable in settings.');
+    try {
+      let { status } = await Location.requestForegroundPermissionsAsync();
+      if (status !== 'granted') {
+        setErrorMsg('Location permission denied. Please enable in settings.');
+        setLoading(false);
+        return;
+      }
+
+      // Get location with timeout
+      let currentLocation = await Location.getCurrentPositionAsync({
+        accuracy: Location.Accuracy.Balanced,
+        timeout: 15000, // 15 sec max
+      });
+
+      // Critical safety check
+      if (!currentLocation?.coords?.latitude || !currentLocation?.coords?.longitude) {
+        throw new Error('Invalid or missing location coordinates');
+      }
+
+      setLocation(currentLocation.coords);
+
+      // Safe facility processing
+      const facilitiesWithDistance = healthFacilities
+        .filter(f => typeof f.lat === 'number' && typeof f.lng === 'number') // Skip bad data
+        .map(f => {
+          try {
+            const dist = getDistance(
+              currentLocation.coords.latitude,
+              currentLocation.coords.longitude,
+              f.lat,
+              f.lng
+            );
+            return {
+              name: f.name,
+              vicinity: f.type + " • " + f.county,
+              geometry: { location: { lat: f.lat, lng: f.lng } },
+              distance: parseFloat(dist),
+              international_phone_number: f.phone || null
+            };
+          } catch {
+            return null; // Skip this facility if error
+          }
+        })
+        .filter(Boolean)
+        .sort((a, b) => a.distance - b.distance)
+        .filter(f => f.distance <= 200)
+        .slice(0, 10);
+
+      setHospitals(facilitiesWithDistance);
+
+      if (facilitiesWithDistance.length === 0) {
+        setErrorMsg('No facilities found within 200km.');
+      } else {
+        // Safe map fit with delay
+        setTimeout(() => {
+          if (mapRef.current) {
+            const coords = [
+              { latitude: currentLocation.coords.latitude, longitude: currentLocation.coords.longitude },
+              ...facilitiesWithDistance.map(h => ({
+                latitude: h.geometry.location.lat,
+                longitude: h.geometry.location.lng
+              }))
+            ];
+            mapRef.current.fitToCoordinates(coords, {
+              edgePadding: { top: 100, right: 100, bottom: 300, left: 100 },
+              animated: true,
+            });
+          }
+        }, 1500);
+      }
+    } catch (error) {
+      console.error('Location fetch failed:', error);
+      setErrorMsg('Failed to load location: ' + (error.message || 'Unknown error'));
+    } finally {
       setLoading(false);
-      return;
     }
-
-    let currentLocation = await Location.getCurrentPositionAsync({});
-    setLocation(currentLocation.coords);
-
-    // Use local healthFacilities.json (offline, reliable)
-    const facilitiesWithDistance = healthFacilities
-      .map(f => ({
-        name: f.name,
-        vicinity: f.type + " • " + f.county,
-        geometry: { location: { lat: f.lat, lng: f.lng } },
-        distance: parseFloat(getDistance(
-          currentLocation.coords.latitude,
-          currentLocation.coords.longitude,
-          f.lat,
-          f.lng
-        )),
-        international_phone_number: f.phone || null // Add phone if you have it later
-      }))
-      .sort((a, b) => a.distance - b.distance)
-      .filter(f => f.distance <= 200) // Within 200km
-      .slice(0, 10);
-
-    setHospitals(facilitiesWithDistance);
-
-    if (facilitiesWithDistance.length === 0) {
-      setErrorMsg('No facilities found in database. You may be outside covered counties.');
-    } else {
-      // Auto-fit map
-      setTimeout(() => {
-        if (mapRef.current) {
-          const coords = [
-            { latitude: currentLocation.coords.latitude, longitude: currentLocation.coords.longitude },
-            ...facilitiesWithDistance.map(h => ({
-              latitude: h.geometry.location.lat,
-              longitude: h.geometry.location.lng
-            }))
-          ];
-          mapRef.current.fitToCoordinates(coords, {
-            edgePadding: { top: 100, right: 100, bottom: 300, left: 100 },
-            animated: true,
-          });
-        }
-      }, 1000);
-    }
-
-    setLoading(false);
   })();
 }, []);
 
@@ -133,32 +154,18 @@ const EmergencyScreen = ({ navigation }) => {
         Alert.alert('SMS Not Available', 'Please check your messaging app or SIM card.');
         return;
       }
-
       const userName = (await SecureStore.getItemAsync('userName')) || 'A pregnant mother';
       const weeks = (await SecureStore.getItemAsync('weeksPregnant')) || 'late-stage';
       const c1 = await SecureStore.getItemAsync('contact1');
       const c2 = await SecureStore.getItemAsync('contact2');
       const c3 = await SecureStore.getItemAsync('contact3');
-
       const contacts = [c1, c2, c3].filter(Boolean);
       if (contacts.length === 0) {
         Alert.alert('No Contacts', 'Please add emergency contacts in Profile first.');
         return;
       }
-
       const nearestHospital = hospitals[0]?.name || 'nearest hospital';
-
-      const message = `🚨 EMERGENCY 🚨
-
-${userName} (${weeks} weeks pregnant) is in labor!
-Water may have broken.
-
-Current Location: https://maps.google.com/?q=${location.latitude},${location.longitude}
-
-Heading to: ${nearestHospital}
-
-Please come urgently!`;
-
+      const message = `🚨 EMERGENCY 🚨\n${userName} (${weeks} weeks pregnant) is in labor!\nWater may have broken.\nCurrent Location: https://maps.google.com/?q=${location.latitude},${location.longitude}\nHeading to: ${nearestHospital}\nPlease come urgently!`;
       await SMS.sendSMSAsync(contacts, message);
       Alert.alert('Success', 'SMS app opened — just tap Send!');
     } catch (error) {
@@ -183,7 +190,7 @@ Please come urgently!`;
     );
   }
 
-    return (
+  return (
     <SafeAreaView style={styles.container}>
       {/* Single Big ScrollView for Entire Page */}
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: 100 }}>
@@ -200,8 +207,8 @@ Please come urgently!`;
           <Text style={styles.guidanceItem}>• Breathe slowly and deeply</Text>
           <Text style={styles.guidanceItem}>• Time your contractions</Text>
           <Text style={styles.guidanceItem}>• Prepare clean towels & warm water</Text>
-        
-          
+
+          {/* Contraction Timer Button */}
           <TouchableOpacity
             style={styles.timerButton}
             onPress={() => navigation.navigate('ContractionTimer')}
@@ -213,9 +220,21 @@ Please come urgently!`;
         {/* Map */}
         <MapView
           ref={mapRef}
+          provider="google"
           style={styles.map}
           showsUserLocation={true}
           followsUserLocation={true}
+          initialRegion={location ? {
+            latitude: location.latitude,
+            longitude: location.longitude,
+            latitudeDelta: 0.3,
+            longitudeDelta: 0.3,
+          } : {
+            latitude: 0,
+            longitude: 0,
+            latitudeDelta: 0.1,
+            longitudeDelta: 0.1
+          }}
         >
           {hospitals.map((hospital, index) => (
             <Marker
@@ -260,7 +279,6 @@ Please come urgently!`;
                     <Text style={styles.distanceText}>~{hospital.distance} km away</Text>
                   </View>
                 </View>
-
                 {/* Actions */}
                 <View style={styles.actionRow}>
                   <TouchableOpacity
@@ -284,25 +302,24 @@ Please come urgently!`;
         </View>
       </ScrollView>
 
-      {/* Fixed Bottom Bar with Icons */}
-      {/* Fixed Bottom Bar with Icons */}
+      {/* Fixed Bottom Bar with Icons + Labels Below */}
       <View style={styles.bottomBar}>
         {/* Share Location */}
         <TouchableOpacity style={styles.iconButton} onPress={shareLocationLink}>
-          <MaterialIcons name="location-on" size={32} color="#000" />
+          <MaterialIcons name="location-on" size={36} color="red" />
           <Text style={styles.iconLabel}>Share Location</Text>
         </TouchableOpacity>
 
         {/* Send Alert */}
         <TouchableOpacity style={styles.iconButtonAlert} onPress={sendEmergencySMS}>
-          <MaterialIcons name="emergency" size={32} color="#000" />
+          <MaterialIcons name="emergency" size={36} color="red" />
           <Text style={styles.iconLabel}>Send Alert</Text>
         </TouchableOpacity>
 
         {/* Call Ambulance */}
         <TouchableOpacity style={styles.iconButtonAmbulance} onPress={() => Linking.openURL('tel:112')}>
-          <MaterialIcons name="local-hospital" size={32} style={{ marginRight: 10 }} color="#000" />
-          <Text style={styles.iconLabel}>Call ER</Text>
+          <MaterialIcons name="local-hospital" size={36} color="red" />
+          <Text style={styles.iconLabel}>Call 112</Text>
         </TouchableOpacity>
       </View>
     </SafeAreaView>
@@ -311,150 +328,143 @@ Please come urgently!`;
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#fff' },
-  listContainer: {
-    paddingHorizontal: 15,
-    paddingTop: 10,
-  },
-  header: {
-    paddingVertical: 20,
-    paddingHorizontal: 15,
-    alignItems: 'center',
-    borderBottomWidth: 1,
-    borderColor: '#eee',
-  },
-  title: { fontSize: 26, fontWeight: 'bold', color: COLORS.primary },
-  subtitle: { fontSize: 16, color: '#555', marginTop: 6 },
-  timerButton: {
-    backgroundColor: '#4CAF50',
-    paddingVertical: 16,
-    paddingHorizontal: 32,
-    borderRadius: 12,
-    marginTop: 20,
-    alignSelf: 'center',
-    elevation: 4,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.25,
-    shadowRadius: 4,
-  },
-
-  timerText: {
-    color: '#fff',
-    fontSize: 15,
-    fontWeight: 'bold',
-    textAlign: 'center',
-  },
-
-  guidanceBox: {
-    backgroundColor: '#e8f5e9',
-    margin: 8,
-    marginBottom: 8,
-    padding: 13,
-    borderRadius: 16,
-    borderLeftWidth: 6,
-    borderLeftColor: '#2e7d32',
-  },
-  guidanceTitle: { fontSize: 19, fontWeight: 'bold', color: '#2e7d32', marginBottom: 12 },
-  guidanceItem: { fontSize: 16, lineHeight: 22, color: '#1b5e20' },
-  map: { width: '100%', height: 240 },
-  scrollContent: { flex: 1, paddingHorizontal: 15 },
-  sectionTitle: { fontSize: 21, fontWeight: 'bold', color: COLORS.primary, marginVertical: 15 },
-  hospitalCard: {
-    backgroundColor: '#f9f9f9',
-    padding: 16,
-    borderRadius: 14,
-    marginBottom: 14,
-    elevation: 3,
-  },
-  hospitalHeader: { flexDirection: 'row', alignItems: 'flex-start', marginBottom: 12 },
-  numberBadge: {
-    backgroundColor: COLORS.primary,
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginRight: 16,
-  },
-  numberText: { color: '#fff', fontWeight: 'bold', fontSize: 19 },
-  hospitalInfo: { flex: 1, justifyContent: 'center' },
-  hospitalName: { fontSize: 17.5, fontWeight: 'bold', color: '#333', flexShrink: 1 },
-  hospitalAddress: { color: '#666', marginVertical: 3, fontSize: 14.5, flexShrink: 1 },
-  distanceText: { color: COLORS.primary, fontWeight: 'bold', fontSize: 15},
-  actionRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  directionsBtn: { 
-    backgroundColor: '#f0f0f0',
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderRadius: 10, 
-  },
-  directionsText: { color: COLORS.primary, fontSize: 16, fontWeight: 'bold' },
-  callBtn: { 
-    backgroundColor: '#e8f5e9',
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderRadius: 10,
-  },
-  callText: { color: '#2e7d32', fontSize: 15, fontWeight: 'bold' },
-  customMarker: {
-    backgroundColor: COLORS.primary,
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 3,
-    borderColor: '#fff',
-    elevation: 6,
-  },
-  markerText: { color: '#fff', fontWeight: 'bold', fontSize: 16 },
-  calloutView: { width: 220, padding: 12 },
-  calloutTitle: { fontWeight: 'bold', fontSize: 16 },
-  calloutDistance: { color: '#666', marginVertical: 4 },
-  calloutAction: { color: COLORS.primary, fontWeight: 'bold', marginTop: 6 },
-  bottomBar: {
-    flexDirection: 'row',
-    padding: 15,
-    paddingBottom: 5,
-    backgroundColor: '#fff',
-    borderTopWidth: 1,
-    borderColor: '#ddd',
-    justifyContent: 'space-between',
-  },
-  actionButton: {
-    backgroundColor: '#2196F3',
-    paddingHorizontal: 18,
-    paddingVertical: 12,
-    borderRadius: 10,
-    flex: 0.48,
-    alignItems: 'center',
-  },
-  actionText: { color: '#fff', fontSize: 15, fontWeight: 'bold' },
-  smsButton: {
-    backgroundColor: '#2e7d32',
-    paddingHorizontal: 18,
-    paddingVertical: 14,
-    borderRadius: 10,
-    flex: 0.5,
-    alignItems: 'center',
-  },
-
-  ambulanceButton: {
-    backgroundColor: '#D32F2F', // Bright red for urgency
-    paddingHorizontal: 18,
-    paddingVertical: 14,
-    borderRadius: 12,
-    flex: 0.48,
-    alignItems: 'center',
-  },
+ listContainer: {
+  paddingHorizontal: 15,
+  paddingTop: 10,
+ },
+ header: {
+  paddingVertical: 20,
+  paddingHorizontal: 15,
+  alignItems: 'center',
+  borderBottomWidth: 1,
+  borderColor: '#eee',
+ },
+ title: { fontSize: 26, fontWeight: 'bold', color: COLORS.primary },
+ subtitle: { fontSize: 16, color: '#555', marginTop: 6 },
+ timerButton: {
+  backgroundColor: '#4CAF50',
+  paddingVertical: 16,
+  paddingHorizontal: 32,
+  borderRadius: 12,
+  marginTop: 20,
+  alignSelf: 'center',
+  elevation: 4,
+  shadowColor: '#000',
+  shadowOffset: { width: 0, height: 2 },
+  shadowOpacity: 0.25,
+  shadowRadius: 4,
+ },
+ timerText: {
+  color: '#fff',
+  fontSize: 15,
+  fontWeight: 'bold',
+  textAlign: 'center',
+ },
+ guidanceBox: {
+  backgroundColor: '#e8f5e9',
+  margin: 8,
+  marginBottom: 8,
+  padding: 13,
+  borderRadius: 16,
+  borderLeftWidth: 6,
+  borderLeftColor: '#2e7d32',
+ },
+ guidanceTitle: { fontSize: 19, fontWeight: 'bold', color: '#2e7d32', marginBottom: 12 },
+ guidanceItem: { fontSize: 16, lineHeight: 22, color: '#1b5e20' },
+ map: { width: '100%', height: 240 },
+ scrollContent: { flex: 1, paddingHorizontal: 15 },
+ sectionTitle: { fontSize: 21, fontWeight: 'bold', color: COLORS.primary, marginVertical: 15 },
+ hospitalCard: {
+  backgroundColor: '#f9f9f9',
+  padding: 16,
+  borderRadius: 14,
+  marginBottom: 14,
+  elevation: 3,
+ },
+ hospitalHeader: { flexDirection: 'row', alignItems: 'flex-start', marginBottom: 12 },
+ numberBadge: {
+  backgroundColor: COLORS.primary,
+  width: 44,
+  height: 44,
+  borderRadius: 22,
+  alignItems: 'center',
+  justifyContent: 'center',
+  marginRight: 16,
+ },
+ numberText: { color: '#fff', fontWeight: 'bold', fontSize: 19 },
+ hospitalInfo: { flex: 1, justifyContent: 'center' },
+ hospitalName: { fontSize: 17.5, fontWeight: 'bold', color: '#333', flexShrink: 1 },
+ hospitalAddress: { color: '#666', marginVertical: 3, fontSize: 14.5, flexShrink: 1 },
+ distanceText: { color: COLORS.primary, fontWeight: 'bold', fontSize: 15},
+ actionRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+ directionsBtn: {
+  backgroundColor: '#f0f0f0',
+  paddingHorizontal: 16,
+  paddingVertical: 10,
+  borderRadius: 10,
+ },
+ directionsText: { color: COLORS.primary, fontSize: 16, fontWeight: 'bold' },
+ callBtn: {
+  backgroundColor: '#e8f5e9',
+  paddingHorizontal: 16,
+  paddingVertical: 10,
+  borderRadius: 10,
+ },
+ callText: { color: '#2e7d32', fontSize: 15, fontWeight: 'bold' },
+ customMarker: {
+  backgroundColor: COLORS.primary,
+  width: 36,
+  height: 36,
+  borderRadius: 18,
+  alignItems: 'center',
+  justifyContent: 'center',
+  borderWidth: 3,
+  borderColor: '#fff',
+  elevation: 6,
+ },
+ markerText: { color: '#fff', fontWeight: 'bold', fontSize: 16 },
+ calloutView: { width: 220, padding: 12 },
+ calloutTitle: { fontWeight: 'bold', fontSize: 16 },
+ calloutDistance: { color: '#666', marginVertical: 4 },
+ calloutAction: { color: COLORS.primary, fontWeight: 'bold', marginTop: 6 },
+ bottomBar: {
+  flexDirection: 'row',
+  padding: 18,
+  paddingBottom: 47,
+  backgroundColor: '#fff',
+  borderTopWidth: 1,
+  borderColor: '#ddd',
+  justifyContent: 'space-between',
+ },
+ iconButton: {
   
-  iconLabel: {
-    fontSize: 12
-  },
+  alignItems: 'center',
+ },
+ actionText: { color: '#fff', fontSize: 15, fontWeight: 'bold' },
+ smsButton: {
+  backgroundColor: '#2e7d32',
+  paddingHorizontal: 18,
+  paddingVertical: 14,
+  borderRadius: 10,
+  flex: 0.5,
+  alignItems: 'center',
+ },
+ ambulanceButton: {
+  backgroundColor: '#D32F2F', // Bright red for urgency
+  paddingHorizontal: 18,
+  paddingVertical: 14,
+  borderRadius: 12,
+  flex: 0.48,
+  alignItems: 'center',
+ },
 
-  smsText: { color: '#fff', fontSize: 15, fontWeight: 'bold' },
-  loadingText: { marginTop: 20, textAlign: 'center', fontSize: 16 },
-  errorText: { textAlign: 'center', padding: 40, fontSize: 18, color: 'red' },
+ iconLabel: {
+  fontSize: 12,
+ 
+ },
+ smsText: { color: '#fff', fontSize: 15, fontWeight: 'bold' },
+ loadingText: { marginTop: 20, textAlign: 'center', fontSize: 16 },
+ errorText: { textAlign: 'center', padding: 40, fontSize: 18, color: 'red' },
 });
 
 export default EmergencyScreen;
